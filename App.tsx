@@ -1,12 +1,12 @@
 import { StatusBar } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { TestScreen } from './src/screens/TestScreen';
+import { OcrScreen } from './src/screens/OcrScreen';
 
 function App() {
   return (
     <SafeAreaProvider>
       <StatusBar barStyle="light-content" />
-      <TestScreen />
+      <OcrScreen />
     </SafeAreaProvider>
   );
 }
