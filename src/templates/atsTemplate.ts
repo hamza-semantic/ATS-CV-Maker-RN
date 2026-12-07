@@ -8,8 +8,16 @@ const esc = (s: string) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
+// "2019 - 2021", or only the date that exists, or nothing
+const dates = (start: string, end: string) =>
+  esc([start, end].filter(Boolean).join(' - '));
+
 export function renderAtsTemplate(cv: CvData): string {
   const {basics} = cv;
+
+  const title = basics.title
+    ? `<div class="title">${esc(basics.title)}</div>`
+    : '';
 
   const contact = [basics.email, basics.phone, basics.location]
     .filter(Boolean)
@@ -26,9 +34,9 @@ export function renderAtsTemplate(cv: CvData): string {
         .map(
           job => `
         <div class="item">
-          <div class="row"><b>${esc(job.role)}</b><span>${esc(job.start)} - ${esc(job.end)}</span></div>
-          <div>${esc(job.company)}</div>
-          <ul>${job.points.map(p => `<li>${esc(p)}</li>`).join('')}</ul>
+          <div class="row"><b>${esc(job.role)}</b><span>${dates(job.start, job.end)}</span></div>
+          ${job.company ? `<div>${esc(job.company)}</div>` : ''}
+          ${job.points.length ? `<ul>${job.points.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
         </div>`,
         )
         .join('')
@@ -40,8 +48,8 @@ export function renderAtsTemplate(cv: CvData): string {
         .map(
           ed => `
         <div class="item">
-          <div class="row"><b>${esc(ed.degree)}</b><span>${esc(ed.start)} - ${esc(ed.end)}</span></div>
-          <div>${esc(ed.school)}</div>
+          <div class="row"><b>${esc(ed.degree)}</b><span>${dates(ed.start, ed.end)}</span></div>
+          ${ed.school ? `<div>${esc(ed.school)}</div>` : ''}
         </div>`,
         )
         .join('')
@@ -55,7 +63,7 @@ export function renderAtsTemplate(cv: CvData): string {
     <html>
       <head>
         <style>
-                    body { font-family: Arial, Helvetica, sans-serif; font-size: 11pt;
+          body { font-family: Arial, Helvetica, sans-serif; font-size: 11pt;
                  color: #000; line-height: 1.4; margin: 0; }
           @page { margin: 32px; }
           h1 { font-size: 20pt; margin: 0; }
@@ -72,7 +80,7 @@ export function renderAtsTemplate(cv: CvData): string {
       </head>
       <body>
         <h1>${esc(basics.name)}</h1>
-        <div class="title">${esc(basics.title)}</div>
+        ${title}
         <div class="contact">${contact}</div>
         ${summary}
         ${experience}

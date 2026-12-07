@@ -1,6 +1,10 @@
-import React, {useState} from 'react';
-import {Button, SafeAreaView, Text} from 'react-native';
+import {useState} from 'react';
+import {Alert, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {launchImageLibrary} from 'react-native-image-picker';
 import {generatePDF} from 'react-native-html-to-pdf';
+import {Button} from '../components';
+import {extractCvText} from '../services/ocr';
+import {parseCvText} from '../utils/parseCvText';
 import {renderAtsTemplate} from '../templates/atsTemplate';
 import type {CvData} from '../types/cv';
 
@@ -111,27 +115,176 @@ const sampleCv: CvData = {
 };
 
 export default function AtsScreen() {
+  const [cv, setCv] = useState<CvData | null>(null);
+  const [ocrText, setOcrText] = useState('');
+  const [reading, setReading] = useState(false);
+  const [making, setMaking] = useState(false);
   const [path, setPath] = useState('');
 
-  const makePdf = async () => {
+  // Photo -> ML Kit text -> parser -> CvData
+  const pickCvPhoto = async () => {
+    const result = await launchImageLibrary({
+      mediaType: 'photo',
+      includeBase64: true,
+      quality: 0.8,
+      maxWidth: 1600,
+      maxHeight: 1600,
+    });
+
+    if (result.didCancel) {
+      return;
+    }
+    if (result.errorCode) {
+      Alert.alert('Error', result.errorMessage ?? result.errorCode);
+      return;
+    }
+
+    const asset = result.assets?.[0];
+    if (!asset?.uri) {
+      Alert.alert('Error', 'Image could not be read');
+      return;
+    }
+
     try {
+      setReading(true);
+      setCv(null);
+      setOcrText('');
+      setPath('');
+
+      const text = await extractCvText({uri: asset.uri, base64: asset.base64});
+      if (!text.trim()) {
+        Alert.alert('No text', 'No text found in this image');
+        return;
+      }
+
+      setOcrText(text);
+      setCv(parseCvText(text));
+    } catch (e) {
+      Alert.alert('Error', (e as Error).message);
+    } finally {
+      setReading(false);
+    }
+  };
+
+  const useSample = () => {
+    setCv(sampleCv);
+    setOcrText('');
+    setPath('');
+  };
+
+  // CvData -> ATS HTML -> PDF
+  const makePdf = async () => {
+    if (!cv) {
+      return;
+    }
+    try {
+      setMaking(true);
       const result = await generatePDF({
-        html: renderAtsTemplate(sampleCv),
-        fileName: 'ats_cv_long',
+        html: renderAtsTemplate(cv),
+        fileName: `ats_cv_${Date.now()}`,
         directory: 'Documents',
       });
       setPath(result.filePath ?? 'no path');
-    } catch (e: any) {
-      setPath('Error: ' + (e?.message ?? String(e)));
+    } catch (e) {
+      setPath('Error: ' + (e as Error).message);
+    } finally {
+      setMaking(false);
     }
   };
 
   return (
-    <SafeAreaView style={{flex: 1, padding: 20}}>
-      <Button title="Make ATS PDF" onPress={makePdf} />
-      <Text selectable style={{marginTop: 20}}>
-        {path}
-      </Text>
-    </SafeAreaView>
+    <View style={styles.screen}>
+      <Text style={styles.title}>CV to ATS PDF</Text>
+
+      <Button title="Pick CV photo" onPress={pickCvPhoto} loading={reading} />
+      <View style={styles.gap} />
+      <Button title="Use sample data" onPress={useSample} loading={false} />
+
+      {cv ? (
+        <>
+          <View style={styles.gap} />
+          <Button title="Make ATS PDF" onPress={makePdf} loading={making} />
+        </>
+      ) : null}
+
+      {path ? (
+        <Text selectable style={styles.path}>
+          {path}
+        </Text>
+      ) : null}
+
+      <ScrollView
+        style={styles.result}
+        contentContainerStyle={styles.resultContent}>
+        {cv ? (
+          <>
+            <Text style={styles.heading}>Parsed data</Text>
+            <Text selectable style={styles.mono}>
+              {JSON.stringify(cv, null, 2)}
+            </Text>
+          </>
+        ) : (
+          <Text style={styles.hint}>Pick a CV photo or use sample data.</Text>
+        )}
+
+        {ocrText ? (
+          <>
+            <Text style={styles.heading}>OCR text</Text>
+            <Text selectable style={styles.mono}>
+              {ocrText}
+            </Text>
+          </>
+        ) : null}
+      </ScrollView>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: '#0f172a',
+    padding: 24,
+    paddingTop: 64,
+  },
+  title: {
+    color: '#f8fafc',
+    fontSize: 28,
+    fontWeight: '700',
+    marginBottom: 20,
+  },
+  gap: {
+    height: 10,
+  },
+  path: {
+    color: '#38bdf8',
+    fontSize: 13,
+    marginTop: 12,
+  },
+  result: {
+    flex: 1,
+    backgroundColor: '#1e293b',
+    borderRadius: 12,
+    marginTop: 16,
+  },
+  resultContent: {
+    padding: 16,
+  },
+  heading: {
+    color: '#f8fafc',
+    fontSize: 16,
+    fontWeight: '700',
+    marginBottom: 8,
+    marginTop: 8,
+  },
+  mono: {
+    color: '#cbd5e1',
+    fontSize: 12,
+    fontFamily: 'monospace',
+    lineHeight: 18,
+  },
+  hint: {
+    color: '#94a3b8',
+    fontSize: 14,
+  },
+});

@@ -1,30 +1,163 @@
 import type {CvData} from '../types/cv';
 
+// ---------------- Patterns ----------------
+
 const MONTH =
-  '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?';
-const DATE = `(?:${MONTH}\\s+)?\\d{4}`;
+  '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?';
+// Only 19xx / 20xx count as years, so phone numbers are not read as dates
+const YEAR = '(?:19|20)\\d{2}(?!\\d)';
+// "Oct 2019", "October, 2019", "10/2019", "10.2019", "2019"
+const DATE = `(?:\\b${MONTH}\\s*,?\\s*${YEAR}|\\b\\d{1,2}\\s*[/.]\\s*${YEAR}|\\b${YEAR})`;
+const END = `(?:present|current|now|till date|to date|${DATE})`;
 const RANGE = new RegExp(
-  `(${DATE})\\s*[-–—]\\s*(present|current|now|${DATE})`,
+  `(${DATE})\\s*(?:-|–|—|to|till|until)\\s*(${END})`,
   'i',
 );
+const SINGLE_YEAR = new RegExp(`\\b(${YEAR})`);
 
 const EMAIL = /[\w.+-]+\s*@\s*[\w-]+(?:\.[\w-]+)+/;
 const PHONE = /\+?\(?\d[\d\s().-]{7,}\d/;
-const LOCATION = /^[A-Za-z .'-]+,\s*[A-Z]{2}$/;
-const BULLET = /^\s*(?:[•·▪●○*–—-]\s*|\.\s+)/;
+const URL = /(https?:\/\/|www\.|linkedin\.com|github\.com)/i;
+const LABEL =
+  /^(e-?mail|phone|mobile|cell|tel|contact|address|location)\s*[:.-]\s*/i;
+const BULLET = /^\s*(?:[•·▪●○◦■►▸➢✓*–—-]\s*|\.\s+)/;
 
-const HEADING =
-  /^(summary|profile|objective|about me|experience|work experience|employment|education|academic background|qualifications?|skills|technical skills|projects|certifications?|languages|interests|references)$/i;
-const EDU_HEADING = /^(education|academic background|qualifications?)$/i;
-const SKILL_HEADING = /^(skills|technical skills)$/i;
 const SCHOOL = /(university|college|institute|school|academy)/i;
+const DEGREE =
+  /\b(bs|bsc|b\.sc|ba|bba|bcs|ms|msc|m\.sc|mba|mcs|phd|ph\.d|bachelor'?s?|master'?s?|doctorate|diploma|intermediate|matric(ulation)?|fsc|f\.sc|ics|o[- ]levels?|a[- ]levels?|hssc|ssc|degree)\b/i;
+const ROLE_WORDS =
+  /\b(developer|engineer|manager|designer|analyst|consultant|consulting|intern|officer|assistant|executive|lead|specialist|director|architect|administrator|accountant|teacher|lecturer|programmer|coordinator|supervisor|associate|trainee|head|founder|technician|representative|writer|editor|scientist|researcher|freelancer?)\b/i;
+const COMPANY_WORDS =
+  /\b(ltd|limited|inc|llc|corp|corporation|company|pvt|private|plc|agency|solutions|technologies|technology|tech|systems|software|labs?|studios?|group|bank|services|digital|media|international|enterprises|industries|partners|foundation|hospital)\b/i;
 
+// Section headings. Matching is done on a cleaned, lower-case line.
+const HEADINGS: Record<string, string[]> = {
+  summary: [
+    'summary',
+    'professional summary',
+    'profile',
+    'professional profile',
+    'objective',
+    'career objective',
+    'about me',
+  ],
+  experience: [
+    'experience',
+    'work experience',
+    'professional experience',
+    'relevant experience',
+    'employment',
+    'employment history',
+    'work history',
+    'career history',
+  ],
+  education: [
+    'education',
+    'academic background',
+    'academic qualifications',
+    'qualifications',
+    'qualification',
+    'education and training',
+  ],
+  skills: [
+    'skills',
+    'technical skills',
+    'key skills',
+    'core skills',
+    'skills and tools',
+    'tools and skills',
+    'core competencies',
+    'competencies',
+  ],
+  // Known sections that do not fit in CvData yet. Their lines are ignored,
+  // so they do not end up inside a job or the summary.
+  other: [
+    'projects',
+    'personal projects',
+    'certifications',
+    'certification',
+    'certificates',
+    'courses',
+    'training',
+    'awards',
+    'achievements',
+    'awards and achievements',
+    'honors',
+    'languages',
+    'interests',
+    'hobbies',
+    'references',
+    'publications',
+    'volunteer',
+    'volunteering',
+    'activities',
+    'extracurricular activities',
+  ],
+};
+
+// ---------------- Small helpers ----------------
+
+const words = (s: string) => s.split(/\s+/).filter(Boolean).length;
+
+// Removes separators like | • , - from the start and end
+const trimSeparators = (s: string) =>
+  s.replace(/^[\s|,·•:–—-]+|[\s|,·•:–—-]+$/g, '').trim();
+
+function headingKind(line: string): string | null {
+  const key = line
+    .toLowerCase()
+    .replace(/&/g, 'and')
+    .replace(/[:.]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  for (const kind of Object.keys(HEADINGS)) {
+    if (HEADINGS[kind].includes(key)) {
+      return kind;
+    }
+  }
+  return null;
+}
+
+// A line with a date range. `rest` is any other text on the same line.
 function dateLine(line: string) {
-  if (line.length > 45) {
+  if (BULLET.test(line)) {
     return null;
   }
   const m = line.match(RANGE);
-  return m ? {start: m[1].trim(), end: m[2].trim()} : null;
+  if (!m) {
+    return null;
+  }
+  const rest = trimSeparators(line.replace(m[0], ''));
+  if (rest.length > 50) {
+    return null; // a sentence that only mentions years
+  }
+  return {start: m[1].trim(), end: m[2].trim(), rest};
+}
+
+function findPhone(text: string) {
+  if (dateLine(text)) {
+    return '';
+  }
+  const m = text.match(PHONE);
+  if (!m) {
+    return '';
+  }
+  const digits = m[0].replace(/\D/g, '').length;
+  return digits >= 9 ? m[0].trim() : '';
+}
+
+function isLocation(text: string) {
+  if (text.endsWith('.') || /[@:]/.test(text) || text.length > 60) {
+    return false;
+  }
+  if (!/^[\w\s.,'#/-]+$/.test(text)) {
+    return false;
+  }
+  const parts = text
+    .split(',')
+    .map(p => p.trim())
+    .filter(Boolean);
+  return parts.length >= 2 && parts.length <= 4 && parts.every(p => words(p) <= 4);
 }
 
 function isSkillsLine(line: string) {
@@ -32,8 +165,41 @@ function isSkillsLine(line: string) {
   if (parts.length < 4 || line.endsWith('.')) {
     return false;
   }
-  return parts.every(p => p.split(/\s+/).length <= 4);
+  return parts.every(p => words(p) <= 4);
 }
+
+function isNameLike(text: string) {
+  return (
+    /^[A-Za-z][A-Za-z .'-]{1,40}$/.test(text) &&
+    words(text) <= 5 &&
+    !text.endsWith('.') &&
+    !ROLE_WORDS.test(text) &&
+    !headingKind(text)
+  );
+}
+
+function isTitleLike(text: string) {
+  return (
+    words(text) <= 6 &&
+    !/\d/.test(text) &&
+    !/[.,]$/.test(text) &&
+    !text.includes(',')
+  );
+}
+
+// A short line that can be a job title or company name
+function isHeadLike(text: string) {
+  return (
+    text.length <= 70 &&
+    words(text) <= 10 &&
+    !text.endsWith('.') &&
+    !/^[a-z]/.test(text)
+  );
+}
+
+// "Cloud Code • Chicago, Illinois" -> "Cloud Code"
+const cleanCompany = (s: string) =>
+  s.split(/\s+[·•|.]\s+|\s+[–—-]\s+/)[0].trim();
 
 // Bullet points: a line with a bullet starts a new point; a line that starts
 // with a small letter continues the previous point; anything else is new.
@@ -51,131 +217,354 @@ function toPoints(lines: string[]) {
       points.push(text);
     }
   }
-  return points;
+  // Drop OCR junk like "Cyo-" (very short, one word)
+  return points.filter(p => p.length >= 5 || p.includes(' '));
 }
 
-export function parseCvText(raw: string): CvData {
-  const lines = raw
-    .split(/\r?\n/)
-    .map(l => l.trim())
-    .filter(Boolean);
-  const used = new Array(lines.length).fill(false);
-
-  // 1. Section headings (only if the CV has them)
-  const sections: {kind: string; from: number; to: number}[] = [];
-  lines.forEach((line, i) => {
-    if (HEADING.test(line)) {
-      used[i] = true;
-      sections.push({kind: line.toLowerCase(), from: i + 1, to: lines.length});
+function uniq(list: string[]) {
+  const seen = new Set<string>();
+  return list.filter(item => {
+    const key = item.toLowerCase();
+    if (seen.has(key)) {
+      return false;
     }
+    seen.add(key);
+    return true;
   });
-  sections.forEach((s, k) => {
-    if (sections[k + 1]) {
-      s.to = sections[k + 1].from - 1;
-    }
-  });
+}
 
-  // 2. Education (needs a heading)
-  const education: CvData['education'] = [];
-  const edu = sections.find(s => EDU_HEADING.test(s.kind));
-  if (edu) {
-    const block = lines.slice(edu.from, edu.to);
-    for (let i = edu.from; i < edu.to; i++) {
-      used[i] = true;
-    }
-    block.forEach((line, i) => {
-      if (SCHOOL.test(line)) {
-        const years = block.slice(Math.max(0, i - 2), i + 3).map(dateLine);
-        const range = years.find(Boolean);
-        const degree = [block[i - 1], block[i + 1]].find(
-          l => l && !SCHOOL.test(l) && !dateLine(l),
-        );
-        education.push({
-          school: line,
-          degree: degree ?? '',
-          start: range?.start ?? '',
-          end: range?.end ?? '',
-        });
-      }
-    });
-  }
+// ---------------- Jobs ----------------
 
-  // 3. Skills under a heading
-  let skills: string[] = [];
-  const skillSection = sections.find(s => SKILL_HEADING.test(s.kind));
-  if (skillSection) {
-    const block = lines.slice(skillSection.from, skillSection.to);
-    for (let i = skillSection.from; i < skillSection.to; i++) {
-      used[i] = true;
-    }
-    skills = block
-      .join(',')
-      .split(/[,•·|]/)
-      .map(s => s.trim())
-      .filter(Boolean);
-  }
+type Job = CvData['experience'][number];
+type Edu = CvData['education'][number];
 
-  // 4. Jobs: a line with a date range, the company is the line above it
-  //    and the job title is the line above the company.
+// Finds jobs in a list of lines. Every job has a date-range line.
+// Layouts handled:
+//   A: Role / Company / Date
+//   B: Company / Date / Role
+//   C: "Role   Date" on one line, Company above or below
+// If a "job" is really a school, it goes to education instead.
+function parseJobs(seg: string[]) {
+  const used = new Array(seg.length).fill(false);
   const anchors: number[] = [];
-  lines.forEach((line, i) => {
-    if (!used[i] && dateLine(line) && i >= 2) {
+  seg.forEach((line, i) => {
+    if (dateLine(line)) {
       anchors.push(i);
     }
   });
 
-  const experience: CvData['experience'] = anchors.map((d, k) => {
-    const range = dateLine(lines[d])!;
-    const end = anchors[k + 1] ? anchors[k + 1] - 2 : lines.length;
-    const body: string[] = [];
-    for (let i = d + 1; i < end; i++) {
-      if (!used[i]) {
-        body.push(lines[i]);
-        used[i] = true;
-      }
+  const ok = (i: number) =>
+    i >= 0 &&
+    i < seg.length &&
+    !used[i] &&
+    !BULLET.test(seg[i]) &&
+    !dateLine(seg[i]) &&
+    isHeadLike(seg[i]);
+
+  // Pass 1: title and company of every job
+  const heads = anchors.map(d => {
+    const info = dateLine(seg[d])!;
+    used[d] = true;
+    const b1 = ok(d - 1) ? d - 1 : -1;
+    const b2 = b1 >= 0 && ok(d - 2) ? d - 2 : -1;
+    const a1 = ok(d + 1) && words(seg[d + 1]) <= 6 ? d + 1 : -1;
+
+    let role = '';
+    let company = '';
+    let picked: number[] = [];
+
+    if (info.rest) {
+      const other = a1 >= 0 ? a1 : b1;
+      role = info.rest;
+      company = other >= 0 ? seg[other] : '';
+      picked = other >= 0 ? [other] : [];
+    } else if (
+      b2 >= 0 &&
+      !(a1 >= 0 && ROLE_WORDS.test(seg[a1]) && !ROLE_WORDS.test(seg[b2]))
+    ) {
+      role = seg[b2];
+      company = seg[b1];
+      picked = [b2, b1];
+    } else if (b1 >= 0 && a1 >= 0) {
+      company = seg[b1];
+      role = seg[a1];
+      picked = [b1, a1];
+    } else if (b1 >= 0 || a1 >= 0) {
+      const only = b1 >= 0 ? b1 : a1;
+      role = seg[only];
+      picked = [only];
     }
-    used[d] = used[d - 1] = used[d - 2] = true;
+
+    // Swap if the words say the guess was the wrong way round
+    const swap = company
+      ? (ROLE_WORDS.test(company) && !ROLE_WORDS.test(role)) ||
+        (COMPANY_WORDS.test(role) && !COMPANY_WORDS.test(company))
+      : COMPANY_WORDS.test(role) && !ROLE_WORDS.test(role);
+    if (swap) {
+      [role, company] = [company, role];
+    }
+
+    picked.forEach(i => (used[i] = true));
     return {
-      role: lines[d - 2],
-      company: lines[d - 1].split(/\s[·•|]\s/)[0].trim(),
-      start: range.start,
-      end: range.end,
-      points: toPoints(body),
+      date: d,
+      start: Math.min(d, ...picked),
+      info,
+      role,
+      company,
     };
   });
 
-  // 5. Header: name, email, phone, location, summary, skills
-  const firstJob = anchors.length ? anchors[0] - 2 : lines.length;
+  // Pass 2: bullet points, until the next job starts
+  const experience: Job[] = [];
+  const education: Edu[] = [];
+  heads.forEach((h, k) => {
+    const end = k + 1 < heads.length ? heads[k + 1].start : seg.length;
+    const body: string[] = [];
+    for (let i = h.date + 1; i < end; i++) {
+      if (!used[i]) {
+        body.push(seg[i]);
+        used[i] = true;
+      }
+    }
+
+    if (SCHOOL.test(h.role) || SCHOOL.test(h.company)) {
+      const schoolFirst = SCHOOL.test(h.role);
+      education.push({
+        school: schoolFirst ? h.role : h.company,
+        degree: schoolFirst ? h.company : h.role,
+        start: h.info.start,
+        end: h.info.end,
+      });
+      return;
+    }
+
+    experience.push({
+      company: cleanCompany(h.company),
+      role: h.role,
+      start: h.info.start,
+      end: h.info.end,
+      points: toPoints(body),
+    });
+  });
+
+  const firstHead = heads.length ? heads[0].start : -1;
+  return {experience, education, used, firstHead};
+}
+
+// ---------------- Education ----------------
+
+function parseEducation(seg: string[]): Edu[] {
+  const out: Edu[] = [];
+  const used = new Array(seg.length).fill(false);
+
+  const notBullet = (i: number) => !BULLET.test(seg[i]);
+  let anchors = seg
+    .map((l, i) => (SCHOOL.test(l) && notBullet(i) ? i : -1))
+    .filter(i => i >= 0);
+  const bySchool = anchors.length > 0;
+  if (!bySchool) {
+    anchors = seg
+      .map((l, i) => (DEGREE.test(l) && notBullet(i) ? i : -1))
+      .filter(i => i >= 0);
+  }
+
+  for (const a of anchors) {
+    used[a] = true;
+    let main = seg[a];
+    let start = '';
+    let end = '';
+    const extra: string[] = [];
+
+    // Date on the same line
+    const own = dateLine(main);
+    if (own) {
+      start = own.start;
+      end = own.end;
+      main = own.rest;
+    }
+
+    const near = [a + 1, a - 1, a + 2, a - 2].filter(
+      i => i >= 0 && i < seg.length && !used[i] && !anchors.includes(i),
+    );
+
+    // Date in a nearby line
+    if (!end) {
+      for (const i of near) {
+        const r = dateLine(seg[i]);
+        const y = seg[i].length <= 25 ? seg[i].match(SINGLE_YEAR) : null;
+        if (r) {
+          start = r.start;
+          end = r.end;
+          if (r.rest) {
+            extra.push(r.rest);
+          }
+          used[i] = true;
+          break;
+        }
+        if (y) {
+          end = y[1];
+          used[i] = true;
+          break;
+        }
+      }
+    }
+
+    // The other half: degree (if we found a school) or school
+    const candidates = [
+      ...extra,
+      ...near
+        .filter(i => !used[i] && notBullet(i) && isHeadLike(seg[i]))
+        .map(i => seg[i]),
+    ];
+    const want = bySchool ? DEGREE : SCHOOL;
+    const other = candidates.find(c => want.test(c)) ?? candidates[0] ?? '';
+    near.forEach(i => {
+      if (seg[i] === other) {
+        used[i] = true;
+      }
+    });
+
+    out.push({
+      school: bySchool ? main : other,
+      degree: bySchool ? other : main,
+      start,
+      end,
+    });
+  }
+  return out;
+}
+
+// ---------------- Skills ----------------
+
+function parseSkills(seg: string[]) {
+  return uniq(
+    seg
+      .map(l => l.replace(BULLET, ''))
+      .join(',')
+      .split(/[,•·|;]/)
+      .map(s => s.replace(/^[^:]{1,30}:\s*/, '').trim()) // "Frontend: React" -> "React"
+      .filter(s => s && s.length <= 40),
+  );
+}
+
+// ---------------- Main ----------------
+
+export function parseCvText(raw: string): CvData {
+  const lines = raw
+    .split(/\r?\n/)
+    .map(l => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  // 1. Sections
+  const kindOf: (string | null)[] = new Array(lines.length).fill(null);
+  let current: string | null = null;
+  let firstHeading = lines.length;
+  lines.forEach((line, i) => {
+    const kind = headingKind(line);
+    if (kind) {
+      current = kind;
+      kindOf[i] = 'heading';
+      firstHeading = Math.min(firstHeading, i);
+    } else {
+      kindOf[i] = current;
+    }
+  });
+  const indicesOf = (kind: string | null) =>
+    lines.map((_, i) => i).filter(i => kindOf[i] === kind);
+  const textOf = (idx: number[]) => idx.map(i => lines[i]);
+
+  const headerIdx = indicesOf(null); // lines before the first heading
+
+  // 2. Jobs: in the Experience section, or in the top part if there is none
+  const expIdx = indicesOf('experience');
+  const jobIdx = expIdx.length ? expIdx : headerIdx;
+  const jobs = parseJobs(textOf(jobIdx));
+  const takenByJobs = new Set(
+    jobIdx.filter((_, k) => jobs.used[k]),
+  );
+  const firstJobLine =
+    jobs.firstHead >= 0 ? jobIdx[jobs.firstHead] : lines.length;
+
+  // 3. Education
+  const education = [
+    ...parseEducation(textOf(indicesOf('education'))),
+    ...jobs.education,
+  ];
+
+  // 4. Skills
+  let skills = parseSkills(textOf(indicesOf('skills')));
+
+  // 5. Header: name, title, email, phone, location, summary
+  let name = '';
+  let title = '';
   let email = '';
   let phone = '';
   let location = '';
-  let name = '';
+  let nameIdx = -1;
   const summaryLines: string[] = [];
-  for (let i = 0; i < firstJob; i++) {
-    if (used[i]) {
+
+  for (const i of headerIdx) {
+    if (takenByJobs.has(i) || i >= firstJobLine) {
       continue;
     }
     const line = lines[i];
-    const mail = line.match(EMAIL);
-    if (mail && !email) {
-      email = mail[0].replace(/\s+/g, '');
-    } else if (PHONE.test(line) && !phone && !dateLine(line)) {
-      phone = line.match(PHONE)![0].trim();
-    } else if (LOCATION.test(line) && !location) {
-      location = line;
-    } else if (!name) {
-      name = line;
-    } else if (!skills.length && isSkillsLine(line)) {
-      skills = line.split(',').map(s => s.trim());
+    if (URL.test(line) && !EMAIL.test(line)) {
+      continue; // LinkedIn / website
+    }
+
+    // One line can hold several things: "email | phone | city"
+    const parts = line
+      .split(/\s*\|\s*|\s+[•·]\s+/)
+      .map(trimSeparators)
+      .filter(Boolean);
+    const left: string[] = [];
+    for (const part0 of parts) {
+      const part = part0.replace(LABEL, '').trim();
+      const mail = part.match(EMAIL);
+      const tel = findPhone(part);
+      if (mail) {
+        email = email || mail[0].replace(/\s+/g, '');
+      } else if (tel) {
+        phone = phone || tel;
+      } else if (isLocation(part)) {
+        location = location || part;
+      } else {
+        left.push(part);
+      }
+    }
+    // Other bits of a contact line (DoB, LinkedIn...) are skipped
+    if (parts.length > 1 || !left.length) {
+      continue;
+    }
+
+    const text = line; // keep the line as it is (commas, full stops)
+    if (!name && isNameLike(text)) {
+      name = text;
+      nameIdx = i;
+    } else if (
+      name &&
+      !title &&
+      !summaryLines.length &&
+      isTitleLike(text) &&
+      (ROLE_WORDS.test(text) || i === nameIdx + 1)
+    ) {
+      title = text;
+    } else if (!skills.length && isSkillsLine(text)) {
+      skills = parseSkills([text]);
     } else {
-      summaryLines.push(line);
+      summaryLines.push(text);
     }
   }
 
+  const summarySection = textOf(indicesOf('summary'));
+  const summary = (summarySection.length ? summarySection : summaryLines).join(
+    ' ',
+  );
+
   return {
-    basics: {name, title: '', email, phone, location},
-    summary: summaryLines.join(' '),
-    experience,
+    basics: {name, title, email, phone, location},
+    summary,
+    experience: jobs.experience,
     education,
     skills,
   };
