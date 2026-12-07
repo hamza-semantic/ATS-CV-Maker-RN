@@ -197,28 +197,56 @@ function isHeadLike(text: string) {
   );
 }
 
-// "Cloud Code • Chicago, Illinois" -> "Cloud Code"
-const cleanCompany = (s: string) =>
-  s.split(/\s+[·•|.]\s+|\s+[–—-]\s+/)[0].trim();
+// "Cloud Code • Chicago, Illinois" -> {name: "Cloud Code", place: "Chicago, Illinois"}
+function splitCompany(s: string) {
+  const [name, ...rest] = s.split(/\s+[·•|.]\s+|\s+[–—-]\s+/);
+  return {name: name.trim(), place: rest.join(' ').trim()};
+}
 
-// Bullet points: a line with a bullet starts a new point; a line that starts
-// with a small letter continues the previous point; anything else is new.
+const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+// If OCR missed the "•", the city stays in the company name:
+// "Wiredwaves Chicago, Illinois". If the same city was found in another
+// job of this CV, remove it from the end of the company name.
+function removeKnownPlace(company: string, places: string[]) {
+  for (const place of places) {
+    const p = squash(place);
+    if (!p || !squash(company).endsWith(p)) {
+      continue;
+    }
+    // Cut words from the end until the removed part matches the place
+    const parts = company.split(/\s+/);
+    for (let n = 1; n < parts.length; n++) {
+      const tail = parts.slice(parts.length - n).join(' ');
+      if (squash(tail) === p) {
+        return trimSeparators(parts.slice(0, parts.length - n).join(' '));
+      }
+    }
+  }
+  return company;
+}
+
+// Bullet points: a line with a bullet starts a new point. A line without a
+// bullet continues the previous point if it starts with a small letter or the
+// previous point ends with a comma. Anything else is a new point.
 function toPoints(lines: string[]) {
   const points: string[] = [];
   for (const line of lines) {
     const hasBullet = BULLET.test(line);
     const text = line.replace(BULLET, '').trim();
-    if (!text) {
+    // Skip OCR junk like "Cyo-" (one short word, not a wrapped word like "site")
+    if (!text || (!text.includes(' ') && text.length < 5 && !/^[a-z]/.test(text))) {
       continue;
     }
-    if (!hasBullet && points.length && /^[a-z]/.test(text)) {
+    const prev = points[points.length - 1];
+    const continues = prev !== undefined && (/^[a-z]/.test(text) || /,$/.test(prev));
+    if (!hasBullet && continues) {
       points[points.length - 1] += ' ' + text;
     } else {
       points.push(text);
     }
   }
-  // Drop OCR junk like "Cyo-" (very short, one word)
-  return points.filter(p => p.length >= 5 || p.includes(' '));
+  return points;
 }
 
 function uniq(list: string[]) {
@@ -317,6 +345,7 @@ function parseJobs(seg: string[]) {
   // Pass 2: bullet points, until the next job starts
   const experience: Job[] = [];
   const education: Edu[] = [];
+  const places: string[] = [];
   heads.forEach((h, k) => {
     const end = k + 1 < heads.length ? heads[k + 1].start : seg.length;
     const body: string[] = [];
@@ -338,13 +367,21 @@ function parseJobs(seg: string[]) {
       return;
     }
 
+    const {name, place} = splitCompany(h.company);
+    if (place) {
+      places.push(place);
+    }
     experience.push({
-      company: cleanCompany(h.company),
+      company: name,
       role: h.role,
       start: h.info.start,
       end: h.info.end,
       points: toPoints(body),
     });
+  });
+
+  experience.forEach(job => {
+    job.company = removeKnownPlace(job.company, places);
   });
 
   const firstHead = heads.length ? heads[0].start : -1;
