@@ -2,7 +2,6 @@ import {useState} from 'react';
 import {
   Alert,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -12,6 +11,7 @@ import {
   errorCodes,
   isErrorWithCode,
   pick,
+  saveDocuments,
   types,
 } from '@react-native-documents/picker';
 import {generatePDF} from 'react-native-html-to-pdf';
@@ -22,21 +22,22 @@ import {parseCvText} from '../utils/parseCvText';
 import {templates} from '../templates';
 import type {CvTemplate} from '../templates';
 import type {CvData} from '../types/cv';
-import CreateCvScreen from '../screens/CreateCvScreen';
+import CreateCvScreen from './CreateCvScreen';
 
 export default function AtsScreen() {
   const [template, setTemplate] = useState<CvTemplate | null>(null);
   const [cv, setCv] = useState<CvData | null>(null);
-  const [ocrText, setOcrText] = useState('');
-  const [reading, setReading] = useState<'photo' | 'pdf' | null>(null);
+  const [reading, setReading] = useState<'pdf' | 'photo' | null>(null);
   const [making, setMaking] = useState(false);
   const [path, setPath] = useState('');
   const [creating, setCreating] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
 
   const reset = () => {
     setCv(null);
-    setOcrText('');
     setPath('');
+    setSaved(false);
   };
 
   const changeTemplate = () => {
@@ -48,7 +49,6 @@ export default function AtsScreen() {
   const uploadPhoto = async () => {
     const result = await launchImageLibrary({
       mediaType: 'photo',
-      includeBase64: true,
       quality: 0.8,
       maxWidth: 1600,
       maxHeight: 1600,
@@ -71,7 +71,7 @@ export default function AtsScreen() {
     try {
       setReading('photo');
       reset();
-      const text = await extractCvText({uri: asset.uri, base64: asset.base64});
+      const text = await extractCvText({uri: asset.uri});
       showResult(text);
     } catch (e) {
       Alert.alert('Error', (e as Error).message);
@@ -116,13 +116,12 @@ export default function AtsScreen() {
     }
   };
 
-  // Same last step for photo and PDF
+  // Same last step for PDF and photo
   const showResult = (text: string) => {
     if (!text.trim()) {
       Alert.alert('No text', 'No text found in this CV');
       return;
     }
-    setOcrText(text);
     setCv(parseCvText(text));
   };
 
@@ -138,11 +137,46 @@ export default function AtsScreen() {
         fileName: `cv_${template.id}_${Date.now()}`,
         directory: 'Documents',
       });
-      setPath(result.filePath ?? 'no path');
+      if (!result.filePath) {
+        throw new Error('The PDF file was not created');
+      }
+      setPath(result.filePath);
+      setSaved(false);
     } catch (e) {
-      setPath('Error: ' + (e as Error).message);
+      Alert.alert('Error', 'PDF could not be made: ' + (e as Error).message);
     } finally {
       setMaking(false);
+    }
+  };
+
+  // The PDF is made inside the app's private folder, which users cannot
+  // easily open. This opens Android's "Save as" dialog, so the user can
+  // copy it to Downloads, Documents, Google Drive, etc.
+  const savePdf = async () => {
+    if (!path || !cv) {
+      return;
+    }
+    const name = cv.basics.name.trim().replace(/[^A-Za-z0-9]+/g, '_');
+    const fileName = `${name || 'My'}_CV.pdf`;
+    const uri = path.startsWith('file://') ? path : `file://${path}`;
+
+    try {
+      setSaving(true);
+      await saveDocuments({
+        sourceUris: [encodeURI(uri)],
+        mimeType: 'application/pdf',
+        fileName,
+        copy: false,
+      });
+      setSaved(true);
+      Alert.alert('Saved', `${fileName} has been saved to your phone.`);
+    } catch (e) {
+      if (isErrorWithCode(e) && e.code === errorCodes.OPERATION_CANCELED) {
+        return; // user closed the dialog
+      }
+      Alert.alert('Error', 'PDF could not be saved: ' + (e as Error).message);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -227,42 +261,69 @@ export default function AtsScreen() {
             color={COLORS.red}
             onPress={makePdf}
             loading={making}
-            disabled={making}
+            disabled={making || saving}
           />
+          {path ? (
+            <>
+              <View style={styles.gap} />
+              <ColorButton
+                title="Save to phone"
+                color={COLORS.purple}
+                onPress={savePdf}
+                loading={saving}
+                disabled={making}
+              />
+            </>
+          ) : null}
         </>
       ) : null}
 
-      {path ? (
-        <Text selectable style={styles.path}>
-          {path}
+      {cv ? (
+        <View style={styles.result}>
+          <Text style={styles.readyTitle}>✓ CV ready</Text>
+          <Text style={styles.readyName}>{cv.basics.name || 'No name'}</Text>
+          {cv.basics.title ? (
+            <Text style={styles.readyText}>{cv.basics.title}</Text>
+          ) : null}
+          <Text style={styles.readyText}>{cvSummary(cv)}</Text>
+          {saved ? (
+            <Text style={styles.saved}>✓ Saved to your phone</Text>
+          ) : path ? (
+            <Text style={styles.saved}>
+              PDF is ready. Press Save to phone to keep it in Downloads or any
+              folder.
+            </Text>
+          ) : (
+            <Text style={[styles.hint, styles.hintCard]}>
+              Press Make PDF to create your ATS CV.
+            </Text>
+          )}
+        </View>
+      ) : (
+        <Text style={[styles.hint, styles.hintTop]}>
+          Upload your CV as a PDF or a photo, or create a new one.
         </Text>
-      ) : null}
-
-      <ScrollView
-        style={styles.result}
-        contentContainerStyle={styles.resultContent}>
-        {cv ? (
-          <>
-            <Text style={styles.heading}>Parsed data</Text>
-            <Text selectable style={styles.mono}>
-              {JSON.stringify(cv, null, 2)}
-            </Text>
-          </>
-        ) : (
-          <Text style={styles.hint}>Upload your CV as a PDF or a photo, or create a new one.</Text>
-        )}
-
-        {ocrText ? (
-          <>
-            <Text style={styles.heading}>OCR text</Text>
-            <Text selectable style={styles.mono}>
-              {ocrText}
-            </Text>
-          </>
-        ) : null}
-      </ScrollView>
+      )}
     </View>
   );
+}
+
+// "2 jobs · 1 education · 12 skills"
+function cvSummary(cv: CvData) {
+  const count = (n: number, word: string) =>
+    `${n} ${word}${n === 1 ? '' : 's'}`;
+  const parts = [
+    count(cv.experience.length, 'job'),
+    `${cv.education.length} education`,
+    count(cv.skills.length, 'skill'),
+  ];
+  if (cv.projects.length) {
+    parts.push(count(cv.projects.length, 'project'));
+  }
+  if (cv.certifications.length) {
+    parts.push(count(cv.certifications.length, 'certification'));
+  }
+  return parts.join(' · ');
 }
 
 const COLORS = {
@@ -270,6 +331,7 @@ const COLORS = {
   orange: '#ea580c',
   blue: '#2563eb',
   red: '#dc2626',
+  purple: '#7c3aed',
 };
 
 const styles = StyleSheet.create({
@@ -331,32 +393,40 @@ const styles = StyleSheet.create({
   gap: {
     height: 10,
   },
-  path: {
-    color: '#38bdf8',
-    fontSize: 13,
-    marginTop: 12,
-  },
   result: {
-    flex: 1,
     backgroundColor: '#1e293b',
     borderRadius: 12,
-    marginTop: 16,
-  },
-  resultContent: {
+    borderWidth: 1,
+    borderColor: '#334155',
     padding: 16,
+    marginTop: 20,
   },
-  heading: {
-    color: '#f8fafc',
-    fontSize: 16,
+  readyTitle: {
+    color: '#4ade80',
+    fontSize: 15,
     fontWeight: '700',
     marginBottom: 8,
-    marginTop: 8,
   },
-  mono: {
+  readyName: {
+    color: '#f8fafc',
+    fontSize: 20,
+    fontWeight: '700',
+  },
+  readyText: {
     color: '#cbd5e1',
-    fontSize: 12,
-    fontFamily: 'monospace',
-    lineHeight: 18,
+    fontSize: 14,
+    marginTop: 4,
+  },
+  saved: {
+    color: '#38bdf8',
+    fontSize: 14,
+    marginTop: 12,
+  },
+  hintTop: {
+    marginTop: 20,
+  },
+  hintCard: {
+    marginTop: 12,
   },
   hint: {
     color: '#94a3b8',
