@@ -1,6 +1,5 @@
 import {useState} from 'react';
 import {
-  ActivityIndicator,
   Alert,
   Pressable,
   ScrollView,
@@ -16,12 +15,14 @@ import {
   types,
 } from '@react-native-documents/picker';
 import {generatePDF} from 'react-native-html-to-pdf';
+import {ColorButton} from '../components/ColorButton';
 import {extractCvText} from '../services/ocr';
 import {closePdf, pdfToImages} from '../services/pdf/pdfToImages';
 import {parseCvText} from '../utils/parseCvText';
 import {templates} from '../templates';
 import type {CvTemplate} from '../templates';
 import type {CvData} from '../types/cv';
+import CreateCvScreen from '../screens/CreateCvScreen';
 
 export default function AtsScreen() {
   const [template, setTemplate] = useState<CvTemplate | null>(null);
@@ -30,6 +31,7 @@ export default function AtsScreen() {
   const [reading, setReading] = useState<'photo' | 'pdf' | null>(null);
   const [making, setMaking] = useState(false);
   const [path, setPath] = useState('');
+  const [creating, setCreating] = useState(false);
 
   const reset = () => {
     setCv(null);
@@ -165,10 +167,24 @@ export default function AtsScreen() {
     );
   }
 
-  // Step 2: upload a CV and make the PDF
+  // Step 2b: fill a new CV step by step
+  if (creating) {
+    return (
+      <CreateCvScreen
+        onCancel={() => setCreating(false)}
+        onDone={newCv => {
+          reset();
+          setCv(newCv);
+          setCreating(false);
+        }}
+      />
+    );
+  }
+
+  // Step 2: upload a CV (or create a new one) and make the PDF
   return (
     <View style={styles.screen}>
-      <Text style={styles.title}>Upload your CV</Text>
+      <Text style={styles.title}>Your CV</Text>
 
       <View style={styles.selected}>
         <Text style={styles.selectedText}>Template: {template.name}</Text>
@@ -193,6 +209,13 @@ export default function AtsScreen() {
         color={COLORS.orange}
         onPress={uploadPhoto}
         loading={reading === 'photo'}
+        disabled={reading !== null}
+      />
+      <View style={styles.gap} />
+      <ColorButton
+        title="Create new CV"
+        color={COLORS.blue}
+        onPress={() => setCreating(true)}
         disabled={reading !== null}
       />
 
@@ -226,7 +249,7 @@ export default function AtsScreen() {
             </Text>
           </>
         ) : (
-          <Text style={styles.hint}>Upload your CV as a PDF or a photo.</Text>
+          <Text style={styles.hint}>Upload your CV as a PDF or a photo, or create a new one.</Text>
         )}
 
         {ocrText ? (
@@ -245,67 +268,11 @@ export default function AtsScreen() {
 const COLORS = {
   green: '#16a34a',
   orange: '#ea580c',
+  blue: '#2563eb',
   red: '#dc2626',
 };
 
-type ColorButtonProps = {
-  title: string;
-  color: string;
-  onPress: () => void;
-  loading?: boolean;
-  disabled?: boolean;
-};
-
-// A button with its own background color and a loading spinner
-function ColorButton({
-  title,
-  color,
-  onPress,
-  loading = false,
-  disabled = false,
-}: ColorButtonProps) {
-  const off = disabled || loading;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={title}
-      accessibilityState={{disabled: off, busy: loading}}
-      onPress={onPress}
-      disabled={off}
-      style={({pressed}) => [
-        styles.button,
-        {backgroundColor: color},
-        pressed && styles.buttonPressed,
-        off && styles.buttonOff,
-      ]}>
-      {loading ? (
-        <ActivityIndicator color="#ffffff" />
-      ) : (
-        <Text style={styles.buttonText}>{title}</Text>
-      )}
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
-  button: {
-    height: 50,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-  },
-  buttonPressed: {
-    opacity: 0.8,
-  },
-  buttonOff: {
-    opacity: 0.6,
-  },
-  buttonText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '700',
-  },
   screen: {
     flex: 1,
     backgroundColor: '#0f172a',
