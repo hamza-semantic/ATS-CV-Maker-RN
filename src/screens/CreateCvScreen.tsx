@@ -70,6 +70,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<CvDraft>(emptyDraft);
   const [errors, setErrors] = useState<Errors>({});
+  // RN 0.88: ScrollView is a function component, so the ref type comes from it
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const isLast = step === STEPS.length - 1;
   const hasErrors = Object.keys(errors).length > 0;
@@ -177,7 +178,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
         label="Full name *"
         value={draft.basics.name}
         onChangeText={v => setBasic('name', v)}
-        placeholder="Joe Doe"
+        placeholder="Enter your full name"
         autoCapitalize="words"
         maxLength={60}
         error={errors.name}
@@ -186,7 +187,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
         label="Job title *"
         value={draft.basics.title}
         onChangeText={v => setBasic('title', v)}
-        placeholder="React Native Developer"
+        placeholder="e.g. Sales Manager"
         maxLength={60}
         error={errors.title}
       />
@@ -194,7 +195,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
         label="Email *"
         value={draft.basics.email}
         onChangeText={v => setBasic('email', v)}
-        placeholder="name@example.com"
+        placeholder="e.g. yourname@email.com"
         keyboardType="email-address"
         autoCapitalize="none"
         maxLength={80}
@@ -204,7 +205,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
         label="Phone *"
         value={draft.basics.phone}
         onChangeText={v => setBasic('phone', v)}
-        placeholder="0300 1234567"
+        placeholder="e.g. +92 300 1234567"
         keyboardType="phone-pad"
         maxLength={20}
         error={errors.phone}
@@ -213,14 +214,14 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
         label="Location"
         value={draft.basics.location}
         onChangeText={v => setBasic('location', v)}
-        placeholder="Karachi, Pakistan"
+        placeholder="e.g. City, Country"
         maxLength={60}
       />
       <Field
         label="Summary"
         value={draft.summary}
         onChangeText={v => setText('summary', v)}
-        placeholder="2-3 lines about you and your work"
+        placeholder="Write 2-3 lines about your experience, skills and goals"
         multiline
         maxLength={600}
       />
@@ -238,7 +239,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
             label="Job title *"
             value={job.role}
             onChangeText={v => editJob(i, {role: v})}
-            placeholder="Frontend Developer"
+            placeholder="e.g. Customer Service Officer"
             maxLength={80}
             error={errors[`job.${i}.role`]}
           />
@@ -246,7 +247,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
             label="Company *"
             value={job.company}
             onChangeText={v => editJob(i, {company: v})}
-            placeholder="Semantic Solutions"
+            placeholder="e.g. ABC Company"
             maxLength={80}
             error={errors[`job.${i}.company`]}
           />
@@ -255,7 +256,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
               label="Start *"
               value={job.start}
               onChangeText={v => editJob(i, {start: v})}
-              placeholder="Jan 2025"
+              placeholder="e.g. Jan 2022"
               maxLength={20}
               half
               error={errors[`job.${i}.start`]}
@@ -264,7 +265,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
               label={job.current ? 'End' : 'End *'}
               value={job.current ? 'Present' : job.end}
               onChangeText={v => editJob(i, {end: v})}
-              placeholder="Dec 2025"
+              placeholder="e.g. Dec 2024"
               maxLength={20}
               half
               editable={!job.current}
@@ -280,7 +281,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
             label="What did you do? (one point per line)"
             value={job.points}
             onChangeText={v => editJob(i, {points: v})}
-            placeholder={'Built the dashboard screens\nConnected the app to REST APIs'}
+            placeholder={'e.g. Handled customer calls and emails\nTrained 3 new team members'}
             multiline
             maxLength={1500}
           />
@@ -309,7 +310,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
             label="Degree *"
             value={ed.degree}
             onChangeText={v => editEdu(i, {degree: v})}
-            placeholder="BS Computer Science"
+            placeholder="e.g. Bachelor of Business Administration"
             maxLength={100}
             error={errors[`edu.${i}.degree`]}
           />
@@ -317,7 +318,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
             label="School / University *"
             value={ed.school}
             onChangeText={v => editEdu(i, {school: v})}
-            placeholder="University of Karachi"
+            placeholder="e.g. University or college name"
             maxLength={100}
             error={errors[`edu.${i}.school`]}
           />
@@ -326,7 +327,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
               label="Start"
               value={ed.start}
               onChangeText={v => editEdu(i, {start: v})}
-              placeholder="2021"
+              placeholder="e.g. 2018"
               maxLength={20}
               half
               error={errors[`edu.${i}.start`]}
@@ -335,7 +336,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
               label="End *"
               value={ed.end}
               onChangeText={v => editEdu(i, {end: v})}
-              placeholder="2025"
+              placeholder="e.g. 2022"
               maxLength={20}
               half
               error={errors[`edu.${i}.end`]}
@@ -369,7 +370,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
             label="Project name *"
             value={pr.name}
             onChangeText={v => editProject(i, {name: v})}
-            placeholder="CarWise - Car Services App"
+            placeholder="e.g. Online Store Website"
             maxLength={100}
             error={errors[`project.${i}.name`]}
           />
@@ -377,7 +378,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
             label="Details (one point per line)"
             value={pr.points}
             onChangeText={v => editProject(i, {points: v})}
-            placeholder={'Built with React Native and TypeScript\nMade the complete dashboard'}
+            placeholder={'e.g. Built a website to sell products online\nWorked in a team of 4 people'}
             multiline
             maxLength={1500}
           />
@@ -398,7 +399,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
         label="Skills * (separate with commas)"
         value={draft.skills}
         onChangeText={v => setText('skills', v)}
-        placeholder="React Native, TypeScript, Git"
+        placeholder="e.g. Communication, MS Excel, Teamwork"
         multiline
         maxLength={600}
         error={errors.skills}
@@ -407,7 +408,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
         label="Languages (separate with commas)"
         value={draft.languages}
         onChangeText={v => setText('languages', v)}
-        placeholder="English, Urdu"
+        placeholder="e.g. English, Urdu"
         maxLength={200}
       />
     </>
@@ -420,7 +421,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
         label="Certifications (one per line)"
         value={draft.certifications}
         onChangeText={v => setText('certifications', v)}
-        placeholder="Google AI Essentials, Coursera, 2026"
+        placeholder="e.g. First Aid Certificate, Red Crescent, 2023"
         multiline
         maxLength={1000}
       />
@@ -428,7 +429,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
         label="Awards (one per line)"
         value={draft.awards}
         onChangeText={v => setText('awards', v)}
-        placeholder="Best Final Year Project, 2025"
+        placeholder="e.g. Employee of the Month, 2024"
         multiline
         maxLength={1000}
       />
