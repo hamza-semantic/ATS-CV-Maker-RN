@@ -1,5 +1,6 @@
 import {useState} from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Pressable,
   ScrollView,
@@ -8,20 +9,25 @@ import {
   View,
 } from 'react-native';
 import {launchImageLibrary} from 'react-native-image-picker';
+import {
+  errorCodes,
+  isErrorWithCode,
+  pick,
+  types,
+} from '@react-native-documents/picker';
 import {generatePDF} from 'react-native-html-to-pdf';
-import {Button} from '../components';
 import {extractCvText} from '../services/ocr';
+import {closePdf, pdfToImages} from '../services/pdf/pdfToImages';
 import {parseCvText} from '../utils/parseCvText';
-import {templates} from '../templates/index';
-import type {CvTemplate} from '../templates/index';
-import {sampleCv} from '../constants/sampleCv.ts';
+import {templates} from '../templates';
+import type {CvTemplate} from '../templates';
 import type {CvData} from '../types/cv';
 
 export default function AtsScreen() {
   const [template, setTemplate] = useState<CvTemplate | null>(null);
   const [cv, setCv] = useState<CvData | null>(null);
   const [ocrText, setOcrText] = useState('');
-  const [reading, setReading] = useState(false);
+  const [reading, setReading] = useState<'photo' | 'pdf' | null>(null);
   const [making, setMaking] = useState(false);
   const [path, setPath] = useState('');
 
@@ -61,27 +67,61 @@ export default function AtsScreen() {
     }
 
     try {
-      setReading(true);
+      setReading('photo');
       reset();
-
       const text = await extractCvText({uri: asset.uri, base64: asset.base64});
-      if (!text.trim()) {
-        Alert.alert('No text', 'No text found in this image');
-        return;
-      }
-
-      setOcrText(text);
-      setCv(parseCvText(text));
+      showResult(text);
     } catch (e) {
       Alert.alert('Error', (e as Error).message);
     } finally {
-      setReading(false);
+      setReading(null);
     }
   };
 
-  const useSample = () => {
-    reset();
-    setCv(sampleCv);
+  // PDF -> one image per page -> ML Kit lines -> parser -> CvData
+  const uploadPdf = async () => {
+    let file: {uri: string; hasRequestedType: boolean} | undefined;
+    try {
+      [file] = await pick({type: [types.pdf]});
+    } catch (e) {
+      if (isErrorWithCode(e) && e.code === errorCodes.OPERATION_CANCELED) {
+        return; // user closed the picker
+      }
+      Alert.alert('Error', (e as Error).message);
+      return;
+    }
+
+    // Some Android file apps ignore the PDF filter
+    if (!file?.uri || !file.hasRequestedType) {
+      Alert.alert('Wrong file', 'Please choose a PDF file');
+      return;
+    }
+
+    try {
+      setReading('pdf');
+      reset();
+      const images = await pdfToImages(file.uri);
+      const pages: string[] = [];
+      for (const uri of images) {
+        pages.push(await extractCvText({uri}));
+      }
+      showResult(pages.join('\n'));
+    } catch (e) {
+      Alert.alert('Error', 'PDF could not be read: ' + (e as Error).message);
+    } finally {
+      await closePdf(file.uri);
+      setReading(null);
+    }
+  };
+
+  // Same last step for photo and PDF
+  const showResult = (text: string) => {
+    if (!text.trim()) {
+      Alert.alert('No text', 'No text found in this CV');
+      return;
+    }
+    setOcrText(text);
+    setCv(parseCvText(text));
   };
 
   // CvData -> selected template HTML -> PDF
@@ -140,14 +180,32 @@ export default function AtsScreen() {
         </Pressable>
       </View>
 
-      <Button title="Upload CV photo" onPress={uploadPhoto} loading={reading} />
+      <ColorButton
+        title="Upload CV (PDF)"
+        color={COLORS.green}
+        onPress={uploadPdf}
+        loading={reading === 'pdf'}
+        disabled={reading !== null}
+      />
       <View style={styles.gap} />
-      <Button title="Use sample data (test)" onPress={useSample} loading={false} />
+      <ColorButton
+        title="Upload CV photo"
+        color={COLORS.orange}
+        onPress={uploadPhoto}
+        loading={reading === 'photo'}
+        disabled={reading !== null}
+      />
 
       {cv ? (
         <>
           <View style={styles.gap} />
-          <Button title="Make PDF" onPress={makePdf} loading={making} />
+          <ColorButton
+            title="Make PDF"
+            color={COLORS.red}
+            onPress={makePdf}
+            loading={making}
+            disabled={making}
+          />
         </>
       ) : null}
 
@@ -168,7 +226,7 @@ export default function AtsScreen() {
             </Text>
           </>
         ) : (
-          <Text style={styles.hint}>Upload a CV photo or use sample data.</Text>
+          <Text style={styles.hint}>Upload your CV as a PDF or a photo.</Text>
         )}
 
         {ocrText ? (
@@ -184,7 +242,70 @@ export default function AtsScreen() {
   );
 }
 
+const COLORS = {
+  green: '#16a34a',
+  orange: '#ea580c',
+  red: '#dc2626',
+};
+
+type ColorButtonProps = {
+  title: string;
+  color: string;
+  onPress: () => void;
+  loading?: boolean;
+  disabled?: boolean;
+};
+
+// A button with its own background color and a loading spinner
+function ColorButton({
+  title,
+  color,
+  onPress,
+  loading = false,
+  disabled = false,
+}: ColorButtonProps) {
+  const off = disabled || loading;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      accessibilityState={{disabled: off, busy: loading}}
+      onPress={onPress}
+      disabled={off}
+      style={({pressed}) => [
+        styles.button,
+        {backgroundColor: color},
+        pressed && styles.buttonPressed,
+        off && styles.buttonOff,
+      ]}>
+      {loading ? (
+        <ActivityIndicator color="#ffffff" />
+      ) : (
+        <Text style={styles.buttonText}>{title}</Text>
+      )}
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
+  button: {
+    height: 50,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  buttonPressed: {
+    opacity: 0.8,
+  },
+  buttonOff: {
+    opacity: 0.6,
+  },
+  buttonText: {
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: '700',
+  },
   screen: {
     flex: 1,
     backgroundColor: '#0f172a',

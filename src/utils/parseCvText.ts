@@ -23,8 +23,11 @@ const LABEL =
 const BULLET = /^\s*(?:[•·▪●○◦■►▸➢✓*–—-]\s*|\.\s+)/;
 
 const SCHOOL = /(university|college|institute|school|academy)/i;
+// Degree words. "Bachelorof" (OCR joined words) and "BSIT", "BSCS", "MSCS" also count.
 const DEGREE =
-  /\b(bs|bsc|b\.sc|ba|bba|bcs|ms|msc|m\.sc|mba|mcs|phd|ph\.d|bachelor'?s?|master'?s?|doctorate|diploma|intermediate|matric(ulation)?|fsc|f\.sc|ics|o[- ]levels?|a[- ]levels?|hssc|ssc|degree)\b/i;
+  /\b(bachelor|master|doctorate|diploma|intermediate|matric|associate degree)|\b(b\.?s|bsc|b\.sc|ba|bba|bcs|m\.?s|msc|m\.sc|mba|mcs|phd|ph\.d|fsc|f\.sc|ics|o[- ]levels?|a[- ]levels?|hssc|ssc|degree)([a-z]{2,3})?\b/i;
+// Grade lines are not a degree
+const GRADE = /\b(c?gpa|percentage|marks|grade|division)\b/i;
 const ROLE_WORDS =
   /\b(developer|engineer|manager|designer|analyst|consultant|consulting|intern|officer|assistant|executive|lead|specialist|director|architect|administrator|accountant|teacher|lecturer|programmer|coordinator|supervisor|associate|trainee|head|founder|technician|representative|writer|editor|scientist|researcher|freelancer?)\b/i;
 const COMPANY_WORDS =
@@ -69,21 +72,26 @@ const HEADINGS: Record<string, string[]> = {
     'core competencies',
     'competencies',
   ],
-  // Known sections that do not fit in CvData yet. Their lines are ignored,
-  // so they do not end up inside a job or the summary.
-  other: [
-    'projects',
-    'personal projects',
+  projects: ['projects', 'personal projects', 'academic projects', 'key projects'],
+  certifications: [
     'certifications',
     'certification',
     'certificates',
+    'licenses and certifications',
     'courses',
     'training',
+  ],
+  awards: [
     'awards',
     'achievements',
     'awards and achievements',
     'honors',
-    'languages',
+    'honors and awards',
+  ],
+  languages: ['languages', 'language'],
+  // Known sections that are not in CvData. Their lines are ignored,
+  // so they do not end up inside a job or the summary.
+  other: [
     'interests',
     'hobbies',
     'references',
@@ -227,9 +235,15 @@ function removeKnownPlace(company: string, places: string[]) {
 }
 
 // Bullet points: a line with a bullet starts a new point. A line without a
-// bullet continues the previous point if it starts with a small letter or the
-// previous point ends with a comma. Anything else is a new point.
+// bullet continues the previous point if:
+// - it starts with a small letter, or
+// - the previous point ends with a comma, or
+// - the CV ends its points with "." and the previous point has no "." yet.
+// Anything else is a new point.
+const endsSentence = (s: string) => /[.!?]$/.test(s);
+
 function toPoints(lines: string[]) {
+  const usesPeriods = lines.filter(endsSentence).length >= 2;
   const points: string[] = [];
   for (const line of lines) {
     const hasBullet = BULLET.test(line);
@@ -239,7 +253,11 @@ function toPoints(lines: string[]) {
       continue;
     }
     const prev = points[points.length - 1];
-    const continues = prev !== undefined && (/^[a-z]/.test(text) || /,$/.test(prev));
+    const continues =
+      prev !== undefined &&
+      (/^[a-z]/.test(text) ||
+        /,$/.test(prev) ||
+        (usesPeriods && !endsSentence(prev)));
     if (!hasBullet && continues) {
       points[points.length - 1] += ' ' + text;
     } else {
@@ -450,7 +468,10 @@ function parseEducation(seg: string[]): Edu[] {
     const candidates = [
       ...extra,
       ...near
-        .filter(i => !used[i] && notBullet(i) && isHeadLike(seg[i]))
+        .filter(
+          i =>
+            !used[i] && notBullet(i) && isHeadLike(seg[i]) && !GRADE.test(seg[i]),
+        )
         .map(i => seg[i]),
     ];
     const want = bySchool ? DEGREE : SCHOOL;
@@ -470,6 +491,62 @@ function parseEducation(seg: string[]): Edu[] {
   }
   return out;
 }
+
+// ---------------- Projects ----------------
+
+// A project starts with a short title line without a bullet.
+// The lines under it are its points.
+function parseProjects(seg: string[]): CvData['projects'] {
+  const projects: CvData['projects'] = [];
+  let body: string[] = [];
+
+  const finish = () => {
+    if (projects.length) {
+      projects[projects.length - 1].points = toPoints(body);
+    }
+    body = [];
+  };
+
+  seg.forEach((line, i) => {
+    const prev = seg[i - 1];
+    const next = seg[i + 1];
+    const isTitle =
+      !BULLET.test(line) &&
+      isHeadLike(line) &&
+      (i === 0 ||
+        (next !== undefined && BULLET.test(next)) ||
+        (prev !== undefined && endsSentence(prev)));
+
+    if (isTitle) {
+      finish();
+      projects.push({name: line, points: []});
+    } else if (projects.length) {
+      body.push(line);
+    } else {
+      // Points before any title: a project without a name
+      projects.push({name: '', points: []});
+      body.push(line);
+    }
+  });
+  finish();
+  return projects.filter(p => p.name || p.points.length);
+}
+
+// ---------------- Simple lists ----------------
+
+// Certifications, awards: one item per bullet / line
+const parseList = (seg: string[]) => uniq(toPoints(seg));
+
+// Languages: "English, Urdu" or one per line
+const parseLanguages = (seg: string[]) =>
+  uniq(
+    seg
+      .map(l => l.replace(BULLET, ''))
+      .join(',')
+      .split(/[,•·|;]/)
+      .map(s => s.trim())
+      .filter(Boolean),
+  );
 
 // ---------------- Skills ----------------
 
@@ -556,17 +633,27 @@ export function parseCvText(raw: string): CvData {
       .filter(Boolean);
     const left: string[] = [];
     for (const part0 of parts) {
-      const part = part0.replace(LABEL, '').trim();
-      const mail = part.match(EMAIL);
-      const tel = findPhone(part);
+      // One part can still hold two things: "Karachi, Pakistan 03001234567"
+      let rest = part0.replace(LABEL, '').trim();
+      const mail = rest.match(EMAIL);
       if (mail) {
         email = email || mail[0].replace(/\s+/g, '');
-      } else if (tel) {
+        rest = rest.replace(mail[0], ' ');
+      }
+      const tel = findPhone(rest);
+      if (tel) {
         phone = phone || tel;
-      } else if (isLocation(part)) {
-        location = location || part;
-      } else {
-        left.push(part);
+        rest = rest.replace(tel, ' ');
+      }
+      rest = trimSeparators(rest.replace(/\s+/g, ' '));
+
+      if (!rest) {
+        continue;
+      }
+      if (isLocation(rest)) {
+        location = location || rest;
+      } else if (!mail && !tel) {
+        left.push(rest);
       }
     }
     // Other bits of a contact line (DoB, LinkedIn...) are skipped
@@ -604,5 +691,9 @@ export function parseCvText(raw: string): CvData {
     experience: jobs.experience,
     education,
     skills,
+    projects: parseProjects(textOf(indicesOf('projects'))),
+    certifications: parseList(textOf(indicesOf('certifications'))),
+    awards: parseList(textOf(indicesOf('awards'))),
+    languages: parseLanguages(textOf(indicesOf('languages'))),
   };
 }

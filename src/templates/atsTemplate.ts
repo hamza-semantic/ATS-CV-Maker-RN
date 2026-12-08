@@ -59,6 +59,32 @@ export function renderAtsTemplate(cv: CvData): string {
     ? `<h2>Skills</h2><p>${cv.skills.map(esc).join(', ')}</p>`
     : '';
 
+  const projects = cv.projects.length
+    ? `<h2>Projects</h2>` +
+      cv.projects
+        .map(
+          pr => `
+        <div class="item">
+          ${pr.name ? `<b>${esc(pr.name)}</b>` : ''}
+          ${pr.points.length ? `<ul>${pr.points.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
+        </div>`,
+        )
+        .join('')
+    : '';
+
+  // A simple bullet list section (certifications, awards)
+  const list = (heading: string, items: string[]) =>
+    items.length
+      ? `<h2>${heading}</h2><ul class="list">${items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>`
+      : '';
+
+  const certifications = list('Certifications', cv.certifications);
+  const awards = list('Awards', cv.awards);
+
+  const languages = cv.languages.length
+    ? `<h2>Languages</h2><p>${cv.languages.map(esc).join(', ')}</p>`
+    : '';
+
   return `
     <html>
       <head>
@@ -75,6 +101,8 @@ export function renderAtsTemplate(cv: CvData): string {
           .item { margin-bottom: 10px; break-inside: avoid; }
           .row { display: flex; justify-content: space-between; }
           ul { margin: 4px 0 0 18px; padding: 0; }
+          ul.list { margin-top: 0; }
+          ul.list li { break-inside: avoid; }
           p { margin: 0; }
         </style>
       </head>
@@ -84,8 +112,12 @@ export function renderAtsTemplate(cv: CvData): string {
         <div class="contact">${contact}</div>
         ${summary}
         ${experience}
+        ${projects}
         ${education}
         ${skills}
+        ${certifications}
+        ${awards}
+        ${languages}
       </body>
     </html>`;
 }

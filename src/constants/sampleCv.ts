@@ -105,4 +105,16 @@ export const sampleCv: CvData = {
     'HTML',
     'CSS',
   ],
+  projects: [
+    {
+      name: 'CV Maker App',
+      points: [
+        'Converts an uploaded CV (PDF or photo) into an ATS friendly PDF',
+        'Uses ML Kit for text recognition and a rule-based parser',
+      ],
+    },
+  ],
+  certifications: ['Google AI Essentials, Coursera, 2026'],
+  awards: [],
+  languages: ['English', 'Urdu'],
 };
