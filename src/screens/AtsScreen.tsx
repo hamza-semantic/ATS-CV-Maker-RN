@@ -1,128 +1,43 @@
 import {useState} from 'react';
-import {Alert, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import {launchImageLibrary} from 'react-native-image-picker';
 import {generatePDF} from 'react-native-html-to-pdf';
 import {Button} from '../components';
 import {extractCvText} from '../services/ocr';
 import {parseCvText} from '../utils/parseCvText';
-import {renderAtsTemplate} from '../templates/atsTemplate';
+import {templates} from '../templates/index';
+import type {CvTemplate} from '../templates/index';
+import {sampleCv} from '../constants/sampleCv.ts';
 import type {CvData} from '../types/cv';
 
-const sampleCv: CvData = {
-  basics: {
-    name: 'Hamza Nasir',
-    title: 'React Native Developer',
-    email: 'hamza@example.com',
-    phone: '+92 300 0000000',
-    location: 'Karachi, Pakistan',
-  },
-  summary:
-    'Junior React Native developer who builds mobile apps with TypeScript. Experienced in reusable components, API integration, authentication flows and on-device text recognition. Comfortable working with a team, reading existing code and shipping features step by step.',
-  experience: [
-    {
-      company: 'Semantic Solutions',
-      role: 'React Native Developer',
-      start: '2026',
-      end: 'Present',
-      points: [
-        'Built reusable components and API structure',
-        'Added text recognition with ML Kit',
-        'Set up axios client with interceptors and token handling',
-        'Created an OCR screen with image picker and copy button',
-        'Worked with the team lead on weekly reviews and task updates',
-      ],
-    },
-    {
-      company: 'Alpha Tech',
-      role: 'Mobile App Intern',
-      start: '2025',
-      end: '2026',
-      points: [
-        'Developed screens for a food ordering app',
-        'Connected the app to REST APIs and handled loading and error states',
-        'Fixed UI bugs on different Android screen sizes',
-        'Wrote simple documentation for the project setup',
-        'Helped test release builds on real devices',
-      ],
-    },
-    {
-      company: 'Beta Soft',
-      role: 'Junior Frontend Developer',
-      start: '2024',
-      end: '2025',
-      points: [
-        'Built responsive web pages with React and CSS',
-        'Created reusable form components with validation',
-        'Improved page load time by optimizing images',
-        'Worked with Git and pull requests every day',
-        'Fixed bugs reported by the QA team',
-      ],
-    },
-    {
-      company: 'Gamma Studio',
-      role: 'Freelance Developer',
-      start: '2023',
-      end: '2024',
-      points: [
-        'Built small business websites for local clients',
-        'Created a car servicing app prototype in React Native',
-        'Added a bottom tab bar and theme support',
-        'Prepared release builds and fixed build errors',
-        'Communicated with clients to understand and change requirements',
-      ],
-    },
-    {
-      company: 'Delta Labs',
-      role: 'Trainee Developer',
-      start: '2022',
-      end: '2023',
-      points: [
-        'Learned JavaScript, TypeScript and React Native basics',
-        'Built a to-do app and a weather app',
-        'Practiced object oriented programming in small projects',
-        'Presented project demos to the training group',
-      ],
-    },
-  ],
-  education: [
-    {
-      school: 'Sample University',
-      degree: 'BS Computer Science',
-      start: '2022',
-      end: '2026',
-    },
-    {
-      school: 'Sample College',
-      degree: 'Intermediate in Computer Science',
-      start: '2020',
-      end: '2022',
-    },
-  ],
-  skills: [
-    'React Native',
-    'TypeScript',
-    'JavaScript',
-    'React',
-    'REST APIs',
-    'Axios',
-    'Git',
-    'GitHub',
-    'ML Kit',
-    'AsyncStorage',
-    'HTML',
-    'CSS',
-  ],
-};
-
 export default function AtsScreen() {
+  const [template, setTemplate] = useState<CvTemplate | null>(null);
   const [cv, setCv] = useState<CvData | null>(null);
   const [ocrText, setOcrText] = useState('');
   const [reading, setReading] = useState(false);
   const [making, setMaking] = useState(false);
   const [path, setPath] = useState('');
 
-  // Photo -> ML Kit text -> parser -> CvData
-  const pickCvPhoto = async () => {
+  const reset = () => {
+    setCv(null);
+    setOcrText('');
+    setPath('');
+  };
+
+  const changeTemplate = () => {
+    reset();
+    setTemplate(null);
+  };
+
+  // Photo -> ML Kit lines -> parser -> CvData
+  const uploadPhoto = async () => {
     const result = await launchImageLibrary({
       mediaType: 'photo',
       includeBase64: true,
@@ -147,9 +62,7 @@ export default function AtsScreen() {
 
     try {
       setReading(true);
-      setCv(null);
-      setOcrText('');
-      setPath('');
+      reset();
 
       const text = await extractCvText({uri: asset.uri, base64: asset.base64});
       if (!text.trim()) {
@@ -167,21 +80,20 @@ export default function AtsScreen() {
   };
 
   const useSample = () => {
+    reset();
     setCv(sampleCv);
-    setOcrText('');
-    setPath('');
   };
 
-  // CvData -> ATS HTML -> PDF
+  // CvData -> selected template HTML -> PDF
   const makePdf = async () => {
-    if (!cv) {
+    if (!cv || !template) {
       return;
     }
     try {
       setMaking(true);
       const result = await generatePDF({
-        html: renderAtsTemplate(cv),
-        fileName: `ats_cv_${Date.now()}`,
+        html: template.render(cv),
+        fileName: `cv_${template.id}_${Date.now()}`,
         directory: 'Documents',
       });
       setPath(result.filePath ?? 'no path');
@@ -192,18 +104,50 @@ export default function AtsScreen() {
     }
   };
 
+  // Step 1: choose a template
+  if (!template) {
+    return (
+      <View style={styles.screen}>
+        <Text style={styles.title}>Choose a template</Text>
+        {templates.map(t => (
+          <Pressable
+            key={t.id}
+            accessibilityRole="button"
+            accessibilityLabel={`Select ${t.name}`}
+            onPress={() => setTemplate(t)}
+            style={({pressed}) => [styles.card, pressed && styles.cardPressed]}>
+            <Text style={styles.cardTitle}>{t.name}</Text>
+            <Text style={styles.cardText}>{t.description}</Text>
+            <Text style={styles.cardAction}>Select →</Text>
+          </Pressable>
+        ))}
+      </View>
+    );
+  }
+
+  // Step 2: upload a CV and make the PDF
   return (
     <View style={styles.screen}>
-      <Text style={styles.title}>CV to ATS PDF</Text>
+      <Text style={styles.title}>Upload your CV</Text>
 
-      <Button title="Pick CV photo" onPress={pickCvPhoto} loading={reading} />
+      <View style={styles.selected}>
+        <Text style={styles.selectedText}>Template: {template.name}</Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={changeTemplate}
+          hitSlop={8}>
+          <Text style={styles.change}>Change</Text>
+        </Pressable>
+      </View>
+
+      <Button title="Upload CV photo" onPress={uploadPhoto} loading={reading} />
       <View style={styles.gap} />
-      <Button title="Use sample data" onPress={useSample} loading={false} />
+      <Button title="Use sample data (test)" onPress={useSample} loading={false} />
 
       {cv ? (
         <>
           <View style={styles.gap} />
-          <Button title="Make ATS PDF" onPress={makePdf} loading={making} />
+          <Button title="Make PDF" onPress={makePdf} loading={making} />
         </>
       ) : null}
 
@@ -224,7 +168,7 @@ export default function AtsScreen() {
             </Text>
           </>
         ) : (
-          <Text style={styles.hint}>Pick a CV photo or use sample data.</Text>
+          <Text style={styles.hint}>Upload a CV photo or use sample data.</Text>
         )}
 
         {ocrText ? (
@@ -252,6 +196,49 @@ const styles = StyleSheet.create({
     fontSize: 28,
     fontWeight: '700',
     marginBottom: 20,
+  },
+  card: {
+    backgroundColor: '#1e293b',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#334155',
+    padding: 16,
+    marginBottom: 12,
+  },
+  cardPressed: {
+    borderColor: '#38bdf8',
+  },
+  cardTitle: {
+    color: '#f8fafc',
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  cardText: {
+    color: '#cbd5e1',
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: 6,
+  },
+  cardAction: {
+    color: '#38bdf8',
+    fontSize: 15,
+    fontWeight: '600',
+    marginTop: 12,
+  },
+  selected: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  selectedText: {
+    color: '#cbd5e1',
+    fontSize: 15,
+  },
+  change: {
+    color: '#38bdf8',
+    fontSize: 15,
+    fontWeight: '600',
   },
   gap: {
     height: 10,
