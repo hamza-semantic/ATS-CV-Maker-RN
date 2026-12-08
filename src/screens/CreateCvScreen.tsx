@@ -1,7 +1,8 @@
-import {useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import {
   Alert,
+  BackHandler,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import type {KeyboardTypeOptions} from 'react-native';
-import {ColorButton} from '../components/ColorButton.tsx';
+import {ColorButton} from '../components/ColorButton';
 import {
   draftHasText,
   draftToCv,
@@ -18,8 +19,15 @@ import {
   emptyEdu,
   emptyJob,
   emptyProject,
-} from '../utils/cvDraft.ts';
-import type {CvDraft} from '../utils/cvDraft.ts';
+  validateStep,
+} from '../utils/cvDraft';
+import type {
+  CvDraft,
+  EduDraft,
+  Errors,
+  JobDraft,
+  ProjectDraft,
+} from '../utils/cvDraft';
 import type {CvData} from '../types/cv';
 
 const STEPS = [
@@ -32,6 +40,7 @@ const STEPS = [
 ];
 
 const BLUE = '#2563eb';
+const RED = '#f87171';
 
 type Props = {
   onDone: (cv: CvData) => void;
@@ -46,22 +55,83 @@ function updateAt<T>(list: T[], index: number, patch: Partial<T>): T[] {
 const removeAt = <T,>(list: T[], index: number) =>
   list.filter((_, i) => i !== index);
 
+// Removes errors whose key starts with one of the prefixes
+function withoutErrors(errors: Errors, prefixes: string[]): Errors {
+  const next: Errors = {};
+  for (const key of Object.keys(errors)) {
+    if (!prefixes.some(p => key === p || key.startsWith(p + '.'))) {
+      next[key] = errors[key];
+    }
+  }
+  return next;
+}
+
 export default function CreateCvScreen({onDone, onCancel}: Props) {
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<CvDraft>(emptyDraft);
+  const [errors, setErrors] = useState<Errors>({});
+  const scrollRef = useRef<ScrollView>(null);
   const isLast = step === STEPS.length - 1;
+  const hasErrors = Object.keys(errors).length > 0;
 
-  const setBasic = (key: keyof CvDraft['basics'], value: string) =>
+  const clear = (...prefixes: string[]) =>
+    setErrors(e => withoutErrors(e, prefixes));
+
+  // ---------- Editing ----------
+
+  const setBasic = (key: keyof CvDraft['basics'], value: string) => {
     setDraft(d => ({...d, basics: {...d.basics, [key]: value}}));
+    clear(key);
+  };
 
   const setText = (
     key: 'summary' | 'skills' | 'languages' | 'certifications' | 'awards',
     value: string,
-  ) => setDraft(d => ({...d, [key]: value}));
+  ) => {
+    setDraft(d => ({...d, [key]: value}));
+    clear(key);
+  };
+
+  const editJob = (i: number, patch: Partial<JobDraft>) => {
+    setDraft(d => ({...d, experience: updateAt(d.experience, i, patch)}));
+    clear(`job.${i}`);
+  };
+
+  const editEdu = (i: number, patch: Partial<EduDraft>) => {
+    setDraft(d => ({...d, education: updateAt(d.education, i, patch)}));
+    clear(`edu.${i}`, 'education');
+  };
+
+  const editProject = (i: number, patch: Partial<ProjectDraft>) => {
+    setDraft(d => ({...d, projects: updateAt(d.projects, i, patch)}));
+    clear(`project.${i}`);
+  };
+
+  // After a remove, item numbers change, so old errors of that list are cleared
+  const removeJob = (i: number) => {
+    setDraft(d => ({...d, experience: removeAt(d.experience, i)}));
+    clear('job');
+  };
+  const removeEdu = (i: number) => {
+    setDraft(d => ({...d, education: removeAt(d.education, i)}));
+    clear('edu');
+  };
+  const removeProject = (i: number) => {
+    setDraft(d => ({...d, projects: removeAt(d.projects, i)}));
+    clear('project');
+  };
+
+  // ---------- Navigation ----------
+
+  const goTo = (next: number) => {
+    setErrors({});
+    setStep(next);
+    scrollRef.current?.scrollTo({y: 0, animated: false});
+  };
 
   const goBack = () => {
     if (step > 0) {
-      setStep(step - 1);
+      goTo(step - 1);
       return;
     }
     if (!draftHasText(draft)) {
@@ -75,16 +145,29 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
   };
 
   const goNext = () => {
-    if (step === 0 && !draft.basics.name.trim()) {
-      Alert.alert('Name is required', 'Please enter your full name.');
+    const found = validateStep(step, draft);
+    if (Object.keys(found).length) {
+      setErrors(found);
+      scrollRef.current?.scrollTo({y: 0, animated: true});
       return;
     }
     if (isLast) {
       onDone(draftToCv(draft));
       return;
     }
-    setStep(step + 1);
+    goTo(step + 1);
   };
+
+  // Android back button: go to the previous step instead of closing the app
+  const goBackRef = useRef(goBack);
+  goBackRef.current = goBack;
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      goBackRef.current();
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
 
   // ---------- Steps ----------
 
@@ -94,35 +177,44 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
         label="Full name *"
         value={draft.basics.name}
         onChangeText={v => setBasic('name', v)}
-        placeholder="Hamza Nasir"
+        placeholder="Joe Doe"
         autoCapitalize="words"
+        maxLength={60}
+        error={errors.name}
       />
       <Field
-        label="Job title"
+        label="Job title *"
         value={draft.basics.title}
         onChangeText={v => setBasic('title', v)}
         placeholder="React Native Developer"
+        maxLength={60}
+        error={errors.title}
       />
       <Field
-        label="Email"
+        label="Email *"
         value={draft.basics.email}
         onChangeText={v => setBasic('email', v)}
         placeholder="name@example.com"
         keyboardType="email-address"
         autoCapitalize="none"
+        maxLength={80}
+        error={errors.email}
       />
       <Field
-        label="Phone"
+        label="Phone *"
         value={draft.basics.phone}
         onChangeText={v => setBasic('phone', v)}
         placeholder="0300 1234567"
         keyboardType="phone-pad"
+        maxLength={20}
+        error={errors.phone}
       />
       <Field
         label="Location"
         value={draft.basics.location}
         onChangeText={v => setBasic('location', v)}
         placeholder="Karachi, Pakistan"
+        maxLength={60}
       />
       <Field
         label="Summary"
@@ -130,78 +222,67 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
         onChangeText={v => setText('summary', v)}
         placeholder="2-3 lines about you and your work"
         multiline
+        maxLength={600}
       />
     </>
   );
 
   const experienceStep = (
     <>
+      <Text style={styles.hint}>
+        No work experience yet? Leave it empty and press Next.
+      </Text>
       {draft.experience.map((job, i) => (
-        <Card
-          key={i}
-          title={`Job ${i + 1}`}
-          onRemove={() =>
-            setDraft(d => ({...d, experience: removeAt(d.experience, i)}))
-          }>
+        <Card key={i} title={`Job ${i + 1}`} onRemove={() => removeJob(i)}>
           <Field
-            label="Job title"
+            label="Job title *"
             value={job.role}
-            onChangeText={v =>
-              setDraft(d => ({
-                ...d,
-                experience: updateAt(d.experience, i, {role: v}),
-              }))
-            }
+            onChangeText={v => editJob(i, {role: v})}
             placeholder="Frontend Developer"
+            maxLength={80}
+            error={errors[`job.${i}.role`]}
           />
           <Field
-            label="Company"
+            label="Company *"
             value={job.company}
-            onChangeText={v =>
-              setDraft(d => ({
-                ...d,
-                experience: updateAt(d.experience, i, {company: v}),
-              }))
-            }
+            onChangeText={v => editJob(i, {company: v})}
             placeholder="Semantic Solutions"
+            maxLength={80}
+            error={errors[`job.${i}.company`]}
           />
           <Row>
             <Field
-              label="Start"
+              label="Start *"
               value={job.start}
-              onChangeText={v =>
-                setDraft(d => ({
-                  ...d,
-                  experience: updateAt(d.experience, i, {start: v}),
-                }))
-              }
+              onChangeText={v => editJob(i, {start: v})}
               placeholder="Jan 2025"
+              maxLength={20}
               half
+              error={errors[`job.${i}.start`]}
             />
             <Field
-              label="End"
-              value={job.end}
-              onChangeText={v =>
-                setDraft(d => ({
-                  ...d,
-                  experience: updateAt(d.experience, i, {end: v}),
-                }))
-              }
-              placeholder="Present"
+              label={job.current ? 'End' : 'End *'}
+              value={job.current ? 'Present' : job.end}
+              onChangeText={v => editJob(i, {end: v})}
+              placeholder="Dec 2025"
+              maxLength={20}
               half
+              editable={!job.current}
+              error={errors[`job.${i}.end`]}
             />
           </Row>
+          <Checkbox
+            label="I currently work here"
+            checked={job.current}
+            onToggle={() => editJob(i, {current: !job.current})}
+          />
           <Field
             label="What did you do? (one point per line)"
             value={job.points}
-            onChangeText={v =>
-              setDraft(d => ({
-                ...d,
-                experience: updateAt(d.experience, i, {points: v}),
-              }))
-            }
+            onChangeText={v => editJob(i, {points: v})}
             placeholder={'Built the dashboard screens\nConnected the app to REST APIs'}
             multiline
+            maxLength={1500}
           />
         </Card>
       ))}
@@ -216,68 +297,58 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
 
   const educationStep = (
     <>
+      {errors.education ? (
+        <Text style={styles.errorText}>{errors.education}</Text>
+      ) : null}
       {draft.education.map((ed, i) => (
         <Card
           key={i}
           title={`Education ${i + 1}`}
-          onRemove={() =>
-            setDraft(d => ({...d, education: removeAt(d.education, i)}))
-          }>
+          onRemove={() => removeEdu(i)}>
           <Field
-            label="Degree"
+            label="Degree *"
             value={ed.degree}
-            onChangeText={v =>
-              setDraft(d => ({
-                ...d,
-                education: updateAt(d.education, i, {degree: v}),
-              }))
-            }
+            onChangeText={v => editEdu(i, {degree: v})}
             placeholder="BS Computer Science"
+            maxLength={100}
+            error={errors[`edu.${i}.degree`]}
           />
           <Field
-            label="School / University"
+            label="School / University *"
             value={ed.school}
-            onChangeText={v =>
-              setDraft(d => ({
-                ...d,
-                education: updateAt(d.education, i, {school: v}),
-              }))
-            }
+            onChangeText={v => editEdu(i, {school: v})}
             placeholder="University of Karachi"
+            maxLength={100}
+            error={errors[`edu.${i}.school`]}
           />
           <Row>
             <Field
               label="Start"
               value={ed.start}
-              onChangeText={v =>
-                setDraft(d => ({
-                  ...d,
-                  education: updateAt(d.education, i, {start: v}),
-                }))
-              }
+              onChangeText={v => editEdu(i, {start: v})}
               placeholder="2021"
+              maxLength={20}
               half
+              error={errors[`edu.${i}.start`]}
             />
             <Field
-              label="End"
+              label="End *"
               value={ed.end}
-              onChangeText={v =>
-                setDraft(d => ({
-                  ...d,
-                  education: updateAt(d.education, i, {end: v}),
-                }))
-              }
+              onChangeText={v => editEdu(i, {end: v})}
               placeholder="2025"
+              maxLength={20}
               half
+              error={errors[`edu.${i}.end`]}
             />
           </Row>
         </Card>
       ))}
       <AddButton
         title="+ Add education"
-        onPress={() =>
-          setDraft(d => ({...d, education: [...d.education, emptyEdu()]}))
-        }
+        onPress={() => {
+          setDraft(d => ({...d, education: [...d.education, emptyEdu()]}));
+          clear('education');
+        }}
       />
     </>
   );
@@ -286,38 +357,29 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
     <>
       {draft.projects.length === 0 ? (
         <Text style={styles.hint}>
-          No projects yet. You can add one, or press Next to skip.
+          Projects are optional. Add one, or press Next to skip.
         </Text>
       ) : null}
       {draft.projects.map((pr, i) => (
         <Card
           key={i}
           title={`Project ${i + 1}`}
-          onRemove={() =>
-            setDraft(d => ({...d, projects: removeAt(d.projects, i)}))
-          }>
+          onRemove={() => removeProject(i)}>
           <Field
-            label="Project name"
+            label="Project name *"
             value={pr.name}
-            onChangeText={v =>
-              setDraft(d => ({
-                ...d,
-                projects: updateAt(d.projects, i, {name: v}),
-              }))
-            }
+            onChangeText={v => editProject(i, {name: v})}
             placeholder="CarWise - Car Services App"
+            maxLength={100}
+            error={errors[`project.${i}.name`]}
           />
           <Field
             label="Details (one point per line)"
             value={pr.points}
-            onChangeText={v =>
-              setDraft(d => ({
-                ...d,
-                projects: updateAt(d.projects, i, {points: v}),
-              }))
-            }
+            onChangeText={v => editProject(i, {points: v})}
             placeholder={'Built with React Native and TypeScript\nMade the complete dashboard'}
             multiline
+            maxLength={1500}
           />
         </Card>
       ))}
@@ -333,29 +395,34 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
   const skillsStep = (
     <>
       <Field
-        label="Skills (separate with commas)"
+        label="Skills * (separate with commas)"
         value={draft.skills}
         onChangeText={v => setText('skills', v)}
         placeholder="React Native, TypeScript, Git"
         multiline
+        maxLength={600}
+        error={errors.skills}
       />
       <Field
         label="Languages (separate with commas)"
         value={draft.languages}
         onChangeText={v => setText('languages', v)}
         placeholder="English, Urdu"
+        maxLength={200}
       />
     </>
   );
 
   const certificationsStep = (
     <>
+      <Text style={styles.hint}>Both are optional.</Text>
       <Field
         label="Certifications (one per line)"
         value={draft.certifications}
         onChangeText={v => setText('certifications', v)}
         placeholder="Google AI Essentials, Coursera, 2026"
         multiline
+        maxLength={1000}
       />
       <Field
         label="Awards (one per line)"
@@ -363,6 +430,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
         onChangeText={v => setText('awards', v)}
         placeholder="Best Final Year Project, 2025"
         multiline
+        maxLength={1000}
       />
     </>
   );
@@ -391,11 +459,21 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
         />
       </View>
 
+      {hasErrors ? (
+        <View style={styles.banner}>
+          <Text style={styles.bannerText}>
+            Please fix the fields marked in red.
+          </Text>
+        </View>
+      ) : null}
+
       <ScrollView
+        ref={scrollRef}
         style={styles.body}
         contentContainerStyle={styles.bodyContent}
         keyboardShouldPersistTaps="handled">
         {steps[step]}
+        <Text style={styles.required}>* required</Text>
       </ScrollView>
 
       <View style={styles.footer}>
@@ -425,6 +503,9 @@ type FieldProps = {
   placeholder?: string;
   multiline?: boolean;
   half?: boolean;
+  editable?: boolean;
+  maxLength?: number;
+  error?: string;
   keyboardType?: KeyboardTypeOptions;
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
 };
@@ -436,6 +517,9 @@ function Field({
   placeholder,
   multiline = false,
   half = false,
+  editable = true,
+  maxLength,
+  error,
   keyboardType,
   autoCapitalize,
 }: FieldProps) {
@@ -448,12 +532,45 @@ function Field({
         placeholder={placeholder}
         placeholderTextColor="#64748b"
         multiline={multiline}
+        editable={editable}
+        maxLength={maxLength}
         keyboardType={keyboardType}
         autoCapitalize={autoCapitalize}
+        accessibilityLabel={label}
         textAlignVertical={multiline ? 'top' : 'center'}
-        style={[styles.input, multiline && styles.inputMulti]}
+        style={[
+          styles.input,
+          multiline && styles.inputMulti,
+          !editable && styles.inputOff,
+          error ? styles.inputError : null,
+        ]}
       />
+      {error ? <Text style={styles.errorText}>{error}</Text> : null}
     </View>
+  );
+}
+
+function Checkbox({
+  label,
+  checked,
+  onToggle,
+}: {
+  label: string;
+  checked: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityState={{checked}}
+      onPress={onToggle}
+      hitSlop={6}
+      style={styles.checkRow}>
+      <View style={[styles.checkBox, checked && styles.checkBoxOn]}>
+        {checked ? <Text style={styles.checkMark}>✓</Text> : null}
+      </View>
+      <Text style={styles.checkLabel}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -522,6 +639,18 @@ const styles = StyleSheet.create({
     height: 6,
     backgroundColor: BLUE,
   },
+  banner: {
+    backgroundColor: '#450a0a',
+    borderColor: RED,
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+    marginTop: 12,
+  },
+  bannerText: {
+    color: '#fecaca',
+    fontSize: 14,
+  },
   body: {
     flex: 1,
     marginTop: 16,
@@ -557,6 +686,47 @@ const styles = StyleSheet.create({
   inputMulti: {
     minHeight: 100,
   },
+  inputOff: {
+    color: '#94a3b8',
+  },
+  inputError: {
+    borderColor: RED,
+  },
+  errorText: {
+    color: RED,
+    fontSize: 13,
+    marginTop: 4,
+    marginBottom: 6,
+  },
+  checkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 14,
+    marginTop: -4,
+  },
+  checkBox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: '#64748b',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  checkBoxOn: {
+    backgroundColor: BLUE,
+    borderColor: BLUE,
+  },
+  checkMark: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  checkLabel: {
+    color: '#e2e8f0',
+    fontSize: 15,
+  },
   card: {
     borderWidth: 1,
     borderColor: '#334155',
@@ -576,7 +746,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   remove: {
-    color: '#f87171',
+    color: RED,
     fontSize: 14,
     fontWeight: '600',
   },
@@ -600,6 +770,11 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
     fontSize: 14,
     marginBottom: 14,
+  },
+  required: {
+    color: '#64748b',
+    fontSize: 13,
+    marginTop: 16,
   },
   footer: {
     flexDirection: 'row',
