@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
-import type {ReactNode} from 'react';
+import type {ComponentRef, ReactNode} from 'react';
 import {
   Alert,
   BackHandler,
@@ -70,7 +70,7 @@ export default function CreateCvScreen({onDone, onCancel}: Props) {
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<CvDraft>(emptyDraft);
   const [errors, setErrors] = useState<Errors>({});
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const isLast = step === STEPS.length - 1;
   const hasErrors = Object.keys(errors).length > 0;
 
