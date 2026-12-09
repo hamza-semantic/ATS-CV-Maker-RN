@@ -23,6 +23,7 @@ import {templates} from '../templates';
 import type {CvTemplate} from '../templates';
 import type {CvData} from '../types/cv';
 import CreateCvScreen from './CreateCvScreen';
+import PreviewScreen from './PreviewScreen';
 
 export default function AtsScreen() {
   const [template, setTemplate] = useState<CvTemplate | null>(null);
@@ -31,6 +32,7 @@ export default function AtsScreen() {
   const [making, setMaking] = useState(false);
   const [path, setPath] = useState('');
   const [creating, setCreating] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
@@ -201,6 +203,16 @@ export default function AtsScreen() {
     );
   }
 
+  // Step 2c: see the CV in the template before making the PDF
+  if (previewing && cv && template) {
+    return (
+      <PreviewScreen
+        html={template.render(cv)}
+        onClose={() => setPreviewing(false)}
+      />
+    );
+  }
+
   // Step 2b: fill a new CV step by step
   if (creating) {
     return (
@@ -286,18 +298,28 @@ export default function AtsScreen() {
             <Text style={styles.readyText}>{cv.basics.title}</Text>
           ) : null}
           <Text style={styles.readyText}>{cvSummary(cv)}</Text>
-          {saved ? (
-            <Text style={styles.saved}>✓ Saved to your phone</Text>
-          ) : path ? (
-            <Text style={styles.saved}>
-              PDF is ready. Press Save to phone to keep it in Downloads or any
-              folder.
+          <View style={styles.pdfRow}>
+            <Text
+              style={[path ? styles.saved : styles.hint, styles.pdfText]}>
+              {saved
+                ? '✓ Saved to your phone'
+                : path
+                  ? 'PDF is ready. Press Save to phone to keep it in any folder.'
+                  : 'Press Make PDF to create your ATS CV.'}
             </Text>
-          ) : (
-            <Text style={[styles.hint, styles.hintCard]}>
-              Press Make PDF to create your ATS CV.
-            </Text>
-          )}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Preview CV"
+              onPress={() => setPreviewing(true)}
+              disabled={making || saving}
+              hitSlop={8}
+              style={({pressed}) => [
+                styles.openButton,
+                pressed && styles.openPressed,
+              ]}>
+              <Text style={styles.openText}>Preview</Text>
+            </Pressable>
+          </View>
         </View>
       ) : (
         <Text style={[styles.hint, styles.hintTop]}>
@@ -422,11 +444,32 @@ const styles = StyleSheet.create({
     fontSize: 14,
     marginTop: 12,
   },
+  pdfRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 12,
+  },
+  pdfText: {
+    flex: 1,
+    marginTop: 0,
+    marginRight: 12,
+  },
+  openButton: {
+    backgroundColor: '#0e7490',
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
+  openPressed: {
+    opacity: 0.7,
+  },
+  openText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
   hintTop: {
     marginTop: 20,
-  },
-  hintCard: {
-    marginTop: 12,
   },
   hint: {
     color: '#94a3b8',
